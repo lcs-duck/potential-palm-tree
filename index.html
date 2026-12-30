@@ -7,15 +7,20 @@
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <title>Página</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icone-192.png">
 <style>body{margin:0;padding:40px 24px;font:19px/1.45 system-ui,sans-serif;text-align:center}</style>
 </head>
 <body>
 <p id="aviso" role="status"></p>
 <script>
 addEventListener('hashchange', () => location.reload());
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 (async () => {
   const dizer = t => { document.getElementById('aviso').textContent = t; };
   const bytes = t => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+
+  // O acesso vem depois do "#" e fica só neste aparelho; o endereço volta a ficar limpo.
   let acesso = location.hash.slice(1), guardado = false;
   try {
     if (acesso) { localStorage.setItem('acesso', acesso); guardado = localStorage.getItem('acesso') === acesso; }
@@ -23,20 +28,29 @@ addEventListener('hashchange', () => location.reload());
   } catch (x) { /* sem memória: o endereço continua inteiro na barra */ }
   if (guardado) history.replaceState(null, '', location.pathname);
   if (!acesso) return dizer('Para abrir, leia o QR Code.');
-  const demora = setTimeout(() => dizer('Abrindo...'), 700);
-  let dados;
-  try {
-    const r = await fetch('app.bin', { cache: 'no-cache' });
+
+  const buscar = async direto => {
+    const r = await fetch('app.bin' + (direto ? '?' + Date.now() : ''), { cache: 'no-cache' });
     if (!r.ok) throw new Error(r.status);
-    dados = new Uint8Array(await r.arrayBuffer());
-  } catch (x) { clearTimeout(demora); return dizer('Sem conexão. Tente novamente em instantes.'); }
-  try {
+    return new Uint8Array(await r.arrayBuffer());
+  };
+  const abrir = async dados => {
     const chave = await crypto.subtle.importKey('raw', bytes(acesso.split('.')[0]), 'AES-CBC', false, ['decrypt']);
     const t = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-CBC', iv: dados.slice(0, 16) }, chave, dados.slice(16)));
     if (!t.startsWith('<!DOCTYPE html>')) throw new Error('chave');
-    clearTimeout(demora);
-    document.open(); document.write(t); document.close();
-  } catch (x) { clearTimeout(demora); dizer('Este acesso mudou. Leia o QR Code novamente.'); }
+    return t;
+  };
+
+  const demora = setTimeout(() => dizer('Abrindo...'), 700);
+  let pagina = '', aviso = 'Sem conexão. Tente novamente em instantes.';
+  for (const direto of [false, true]) { // a cópia guardada pode ser antiga: na segunda vez, busca direto na internet
+    let dados;
+    try { dados = await buscar(direto); } catch (x) { continue; }
+    try { pagina = await abrir(dados); break; } catch (x) { aviso = 'Este acesso mudou. Leia o QR Code novamente.'; }
+  }
+  clearTimeout(demora);
+  if (!pagina) return dizer(aviso);
+  document.open(); document.write(pagina); document.close();
 })();
 </script>
 </body>
